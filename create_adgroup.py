@@ -1,70 +1,115 @@
 from google.ads.googleads.client import GoogleAdsClient
+from groq import Groq
 import uuid
+import json
+import os
 
+# -------- CONFIG --------
 client = GoogleAdsClient.load_from_storage("google-ads.yaml")
+groq_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
+
 customer_id = "2999904400"
 
-# -------- Get Enum List --------
-def get_enum_values(enum_class):
-    return [name for name in enum_class.__dict__ if not name.startswith("_")]
 
-# -------- Create Ad Group --------
+# -------- AI FUNCTION --------
+def generate_adgroup_with_ai(user_goal):
+    prompt = f"""
+    You are a Google Ads expert.
+
+    User goal: "{user_goal}"
+
+    Generate ONLY ONE AdGroup configuration.
+
+    STRICT RULES:
+    - Return ONLY JSON (no markdown)
+    - Use only these values:
+        type: SEARCH_STANDARD
+        status: ENABLED or PAUSED
+    - Always keep type as SEARCH_STANDARD
+    - Keep status as PAUSED (safe)
+
+    Output:
+    {{
+      "adgroup_name": "...",
+      "type": "SEARCH_STANDARD",
+      "status": "PAUSED",
+      "bid": 20
+    }}
+    """
+
+    response = groq_client.chat.completions.create(
+        model="llama-3.1-8b-instant",
+        messages=[{"role": "user", "content": prompt}],
+    )
+
+    content = response.choices[0].message.content.strip()
+
+    # 🔥 Remove markdown if exists
+    if content.startswith("```"):
+        content = content.replace("```json", "").replace("```", "").strip()
+
+    try:
+        data = json.loads(content)
+
+        # fallback safety
+        if isinstance(data, list):
+            data = data[0]
+
+        return data
+
+    except:
+        print("❌ AI parsing failed")
+        print(content)
+        return None
+
+
+# -------- CREATE ADGROUP --------
 def create_ad_group(campaign_resource):
 
     ad_group_service = client.get_service("AdGroupService")
     operation = client.get_type("AdGroupOperation")
     ad_group = operation.create
 
-    # 🔹 USER INPUT
-    ad_group_name = input("\nEnter Ad Group Name: ")
+    # 🔹 USER GOAL
+    user_goal = input("\nEnter your business goal: ")
 
-    # 🔹 Show all types
-    adgroup_types = get_enum_values(client.enums.AdGroupTypeEnum)
-    print("\nAvailable Ad Group Types:")
-    for t in adgroup_types:
-        print(t)
+    # 🔹 AI GENERATION
+    ai_data = generate_adgroup_with_ai(user_goal)
 
-    adgroup_type = input("Enter Ad Group Type: ").upper()
-
-    if adgroup_type not in adgroup_types:
-        print("Invalid Ad Group Type ❌")
+    if not ai_data:
+        print("❌ AI failed")
         return
 
-    # 🔹 Show all status
-    statuses = get_enum_values(client.enums.AdGroupStatusEnum)
-    print("\nAvailable Ad Group Status:")
-    for s in statuses:
-        print(s)
+    print("\n🤖 AI AdGroup Config:", ai_data)
 
-    status = input("Enter Ad Group Status: ").upper()
+    # 🔹 EXTRACT VALUES
+    adgroup_name = ai_data.get("adgroup_name", "AI AdGroup")
+    status = ai_data.get("status", "PAUSED").upper()
+    bid_inr = int(ai_data.get("bid", 20))
 
-    if status not in statuses:
-        print("Invalid Status ❌")
-        return
+    # 🔹 VALIDATION
+    if status not in ["ENABLED", "PAUSED"]:
+        print("⚠️ Invalid status → defaulting to PAUSED")
+        status = "PAUSED"
 
-    # 🔹 ✅ FIXED: Take INR instead of micros
-    bid_inr = int(input("Enter CPC Bid (INR): "))
-    bid = bid_inr * 1_000_000  # convert to micros
+    # 🔹 Convert INR → micros
+    bid = bid_inr * 1_000_000
 
-    # 🔹 ⚠️ IMPORTANT FIX (restrict type)
-    if adgroup_type != "SEARCH_STANDARD":
-        print("Only SEARCH_STANDARD allowed for SEARCH campaigns ❌")
-        return
-
-    # 🔹 Set values
-    ad_group.name = f"{ad_group_name} {uuid.uuid4()}"
+    # 🔹 SET VALUES
+    ad_group.name = f"{adgroup_name} {uuid.uuid4()}"
     ad_group.campaign = campaign_resource
-    ad_group.type_ = getattr(client.enums.AdGroupTypeEnum, adgroup_type)
+    ad_group.type_ = client.enums.AdGroupTypeEnum.SEARCH_STANDARD
     ad_group.status = getattr(client.enums.AdGroupStatusEnum, status)
     ad_group.cpc_bid_micros = bid
 
-    # 🔹 API Call
+    # 🔹 API CALL
     response = ad_group_service.mutate_ad_groups(
         customer_id=customer_id,
         operations=[operation],
     )
 
     resource_name = response.results[0].resource_name
+
     print("\n✅ AdGroup created:", resource_name)
 
     return resource_name

@@ -1,51 +1,24 @@
 from google.ads.googleads.client import GoogleAdsClient
 import uuid
 
-client = GoogleAdsClient.load_from_storage("google-ads.yaml")
+def create_budget(client, customer_id, budget_amount):
 
-customer_id = "2999904400"
+    budget_service = client.get_service("CampaignBudgetService")
 
-budget_service = client.get_service("CampaignBudgetService")
+    budget_operation = client.get_type("CampaignBudgetOperation")
+    budget = budget_operation.create
 
-# -------- Get Enum Values --------
-def get_enum_values(enum_class):
-    return [name for name in enum_class.__dict__ if not name.startswith("_")]
+    budget.name = f"AI Budget {uuid.uuid4()}"
+    budget.delivery_method = client.enums.BudgetDeliveryMethodEnum.STANDARD
+    budget.amount_micros = int(budget_amount) * 1_000_000
 
-# -------- Show Delivery Methods --------
-delivery_methods = get_enum_values(client.enums.BudgetDeliveryMethodEnum)
+    response = budget_service.mutate_campaign_budgets(
+        customer_id="2999904400",
+        operations=[budget_operation],
+    )
 
-print("\nAvailable Delivery Methods:")
-for method in delivery_methods:
-    print(method)
+    resource_name = response.results[0].resource_name
 
-# -------- User Input --------
-user_method = input("\nEnter Delivery Method: ").upper()
+    print("✅ Budget created:", resource_name)
 
-if user_method not in delivery_methods:
-    print("Invalid Delivery Method ❌")
-    exit()
-
-# -------- Budget Creation --------
-budget_operation = client.get_type("CampaignBudgetOperation")
-budget = budget_operation.create
-
-budget.name = f"Test Budget {uuid.uuid4()}"
-
-budget.delivery_method = getattr(
-    client.enums.BudgetDeliveryMethodEnum,
-    user_method
-)
-
-# 🔹 Budget Amount Input
-amount = int(input("Enter Budget Amount (in INR): "))
-
-# Convert to micros (1 INR = 1,000,000 micros)
-budget.amount_micros = amount * 1_000_000
-
-# -------- API Call --------
-response = budget_service.mutate_campaign_budgets(
-    customer_id=customer_id,
-    operations=[budget_operation],
-)
-
-print("\n✅ Budget created:", response.results[0].resource_name)
+    return resource_name

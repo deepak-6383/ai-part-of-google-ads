@@ -7,7 +7,7 @@ from fastapi.responses import HTMLResponse, RedirectResponse
 from fastapi.middleware.cors import CORSMiddleware
 import requests
 from dotenv import load_dotenv
- 
+
 # Load environment variables
 load_dotenv()
  
@@ -138,7 +138,7 @@ async def google_login():
         "client_id": GOOGLE_CLIENT_ID,
         "redirect_uri": GOOGLE_REDIRECT_URI,
         "response_type": "code",
-        "scope":  "https://www.googleapis.com/auth/adwords",
+        "scope": "https://www.googleapis.com/auth/adwords",
         "access_type": "offline",
         "prompt": "consent"
     }
@@ -278,23 +278,15 @@ async def token_exchange(code: str):
                 <h1>✅ Token Exchange Successful!</h1>
                 <p>Your authorization code has been exchanged for tokens. Here's what you received:</p>
                
-                <div class="token-label">📋 Access Token (FULL):</div>
-<div class="token-box">
-{access_token}<br>
-<span style="color: #888;">({len(token_data.get('access_token', ''))} total chars)</span>
+                <div class="token-label">📋 Access Token (first 60 chars):</div>
+                <div class="token-box">{access_token}...<br><span style="color: #888;">({len(token_data.get('access_token', ''))} total chars)</span></div>
+               
+                <div class="token-label">🔑 Refresh Token (FULL):</div>
+                <div class="token-box">{refresh_token}<br><span style="color: #888;">({len(token_data.get('refresh_token', ''))} total chars)</span>
 </div>
-
-<div class="token-label">🔑 Refresh Token (FULL):</div>
-<div class="token-box">
-{refresh_token}<br>
-<span style="color: #888;">({len(token_data.get('refresh_token', ''))} total chars)</span>
-</div>
-
-<div class="token-label">🎫 ID Token (FULL):</div>
-<div class="token-box">
-{id_token}<br>
-<span style="color: #888;">({len(token_data.get('id_token', ''))} total chars)</span>
-</div>
+               
+                <div class="token-label">🎫 ID Token (first 60 chars):</div>
+                <div class="token-box">{id_token}...<br><span style="color: #888;">({len(token_data.get('id_token', ''))} total chars)</span></div>
                
                 <div class="token-label">⏰ Other Info:</div>
                 <div class="token-box">
@@ -434,13 +426,12 @@ def exchange_code_for_token(code: str):
         }
        
         response = requests.post(GOOGLE_TOKEN_URI, data=payload, timeout=10)
-        print("Status Code:", response.status_code)
-        print("Google Response:", response.text)
        
         if response.status_code == 200:
             return response.json()
         else:
-            raise Exception(response.text)
+            print(f"Token exchange error: {response.status_code} - {response.text}")
+            return None
            
     except Exception as e:
         print(f"Exception during token exchange: {e}")
@@ -452,3 +443,4 @@ if __name__ == "__main__":
     print("🚀 Starting FastAPI OAuth Test Server...")
     print("📍 Open http://localhost:8000 in your browser")
     uvicorn.run(app, host="0.0.0.0", port=8000)
+ 

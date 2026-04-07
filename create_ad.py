@@ -1,94 +1,146 @@
 from google.ads.googleads.client import GoogleAdsClient
-import uuid
+from groq import Groq
+import json
+import os
+import re
 
+# -------- CONFIG --------
 client = GoogleAdsClient.load_from_storage("google-ads.yaml")
+groq_client = Groq(api_key=os.getenv("GROQ_API_KEY"))
 
 customer_id = "2999904400"
 
-# -------- Get Enum Values --------
-def get_enum_values(enum_class):
-    return [name for name in enum_class.__dict__ if not name.startswith("_")]
+# -------- UTIL FUNCTION --------
+def extract_json(text):
+    """
+    Safely extract JSON object from a string.
+    Handles extra text or markdown from AI output.
+    """
+    # Remove Markdown code blocks
+    text = text.strip()
+    if text.startswith("```"):
+        text = text.replace("```json", "").replace("```", "").strip()
+    
+    # Find first {...} block
+    match = re.search(r"\{.*\}", text, re.DOTALL)
+    if not match:
+        raise ValueError("No JSON object found in AI output")
+    
+    return match.group()
 
-# -------- Create Ad --------
+# -------- AI FUNCTION --------
+def generate_ad_with_ai(user_goal):
+    prompt = f"""
+You are a Google Ads expert.
+
+User goal: "{user_goal}"
+
+Generate a Responsive Search Ad.
+
+STRICT RULES:
+- Return ONLY JSON
+- DO NOT add explanation
+- DO NOT add extra text before or after JSON
+- Headlines: 3 (max 30 chars)
+- Descriptions: 2 (10–90 chars)
+
+Output:
+{{
+  "final_url": "https://example.com",
+  "headlines": ["...", "...", "..."],
+  "descriptions": ["...", "..."]
+}}
+"""
+
+    try:
+        response = groq_client.chat.completions.create(
+            model="llama-3.1-8b-instant",
+            messages=[{"role": "user", "content": prompt}],
+        )
+
+        content = response.choices[0].message.content.strip()
+        content_json_str = extract_json(content)
+        data = json.loads(content_json_str)
+
+        # fallback if list
+        if isinstance(data, list):
+            data = data[0]
+
+        return data
+
+    except Exception as e:
+        print("❌ AI parsing failed:", e)
+        print("Raw AI output:", content)
+        return None
+
+# -------- CREATE AD --------
 def create_ad(ad_group_resource):
 
     service = client.get_service("AdGroupAdService")
     operation = client.get_type("AdGroupAdOperation")
     ad_group_ad = operation.create
 
-    # 🔹 Set Ad Group
     ad_group_ad.ad_group = ad_group_resource
     ad = ad_group_ad.ad
 
+    # 🔹 USER GOAL
+    user_goal = input("\nEnter your business goal: ")
+
+    # 🔹 AI GENERATION
+    ai_data = generate_ad_with_ai(user_goal)
+
+    if not ai_data:
+        print("❌ AI failed to generate ad data")
+        return
+
+    print("\n🤖 AI Ad Config:", ai_data)
+
     # 🔹 Final URL
-    final_url = input("\nEnter Final URL (e.g., https://example.com): ").strip()
+    final_url = ai_data.get("final_url", "https://example.com")
     ad.final_urls.append(final_url)
 
     rsa = ad.responsive_search_ad
 
-    # 🔹 Headlines (FIXED ✅)
-    print("\nEnter 3 Headlines (max 30 chars):")
-    count = 0
-    while count < 3:
-        text = input(f"Headline {count+1}: ").strip()
-
-        if len(text) < 3:
-            print("❌ Too short. Try again.")
-            continue
-
+    # 🔹 Headlines (VALIDATION)
+    headlines = ai_data.get("headlines", [])[:3]
+    for text in headlines:
+        text = text.strip()
         if len(text) > 30:
-            print("⚠ Too long → trimming...")
             text = text[:30]
 
         headline = client.get_type("AdTextAsset")
         headline.text = text
         rsa.headlines.append(headline)
-        count += 1
 
-    # 🔹 Descriptions (FIXED ✅)
-    print("\nEnter 2 Descriptions (10–90 chars):")
-    count = 0
-    while count < 2:
-        text = input(f"Description {count+1}: ").strip()
-
+    # 🔹 Descriptions (VALIDATION)
+    descriptions = ai_data.get("descriptions", [])[:2]
+    for text in descriptions:
+        text = text.strip()
         if len(text) < 10:
-            print("❌ Too short. Try again.")
             continue
-
         if len(text) > 90:
-            print("⚠ Too long → trimming...")
             text = text[:90]
 
         desc = client.get_type("AdTextAsset")
         desc.text = text
         rsa.descriptions.append(desc)
-        count += 1
 
-    # 🔹 Status
-    statuses = get_enum_values(client.enums.AdGroupAdStatusEnum)
-    print("\nAvailable Ad Status:")
-    for s in statuses:
-        print(s)
+    # 🔹 Status (SAFE DEFAULT)
+    ad_group_ad.status = client.enums.AdGroupAdStatusEnum.PAUSED
 
-    status = input("Enter Ad Status: ").upper()
+    # 🔹 API CALL
+    try:
+        response = service.mutate_ad_group_ads(
+            customer_id=customer_id,
+            operations=[operation],
+        )
+        resource_name = response.results[0].resource_name
+        print("\n✅ Ad created:", resource_name)
+        return resource_name
 
-    if status not in statuses:
-        print("Invalid Status ❌")
-        return
-
-    ad_group_ad.status = getattr(client.enums.AdGroupAdStatusEnum, status)
-
-    # 🔹 API Call
-    response = service.mutate_ad_group_ads(
-        customer_id=customer_id,
-        operations=[operation],
-    )
-
-    resource_name = response.results[0].resource_name
-    print("\n✅ Ad created:", resource_name)
-
-    return resource_name
-
+    except Exception as e:
+        print("❌ Ad creation failed:", e)
+        return None
 
 # -------- MAIN --------
 if __name__ == "__main__":
